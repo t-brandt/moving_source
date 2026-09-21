@@ -23,7 +23,7 @@ class Covar:
 
         Inputs
         ------
-        readtimes : list
+        read_times : list
              List of values or lists for the times of reads.  If a list of
              lists, times for reads that are averaged together to produce
              a resultant.
@@ -365,6 +365,7 @@ def make_templates(
         resultants,
         oversample,
         outshape,
+        flat=1,
         bigpix=False,
         threshold=1e-4,
         max_dx_taylor=5e-2,
@@ -399,6 +400,8 @@ def make_templates(
         Factor by which epsf oversamples the output image
     outshape : tuple
         Shape of the output array in which to draw the moving source
+    flat : float or ndarray, optional
+        Flatfield.  Should be broadcastable to self.shape.  Default 1.
     bigpix : bool, Optional
         Limit the calculation to pixels with a significant contribution
         from the moving source?  Default False
@@ -496,6 +499,7 @@ def make_templates(
         xpos, ypos = x0 + dist*i*np.sin(phi), y0 + dist*i*np.cos(phi)
         add_to_image(alltemplates[i], f2, im_smeared.shape, xpos, ypos, oversample=oversample)
 
+    alltemplates *= flat
     alltemplates[alltemplates <= 0] = 0
     alltemplates = alltemplates.reshape((nreads, -1))
 
@@ -537,6 +541,7 @@ def full_chisq(p,
                resultants,
                oversample,
                outshape,
+               flat=1,
                saved_state=None,
                threshold=1e-4,
                max_dx_taylor=5e-2,
@@ -578,6 +583,8 @@ def full_chisq(p,
         Factor by which epsf oversamples the output image
     outshape : tuple
         Shape of the output array in which to draw the moving source
+    flat : float or ndarray, optional
+        Flatfield.  Should be broadcastable to self.shape.  Default 1.
     saved_state : Chisq_SavedState
         Stores and updates the machinery to use a Taylor expansion to
         make a small change to the smeared ePSF.  Improves performance
@@ -630,7 +637,7 @@ def full_chisq(p,
         # squared and count rate with no moving source.
 
         _, result = full_chisq(p, diffs, diffs2use, epsf*0, sig, readtimes,
-                               resultants, oversample, outshape,
+                               resultants, oversample, outshape, flat,
                                return_ancillary=True, movingsource=False)
 
         saved_state.chisq_matrix = result["chisq_best"].flatten()
@@ -652,6 +659,7 @@ def full_chisq(p,
                                     resultants,
                                     oversample,
                                     outshape,
+                                    flat=flat,
                                     bigpix=compute_ipix,
                                     threshold=threshold,
                                     max_dx_taylor=max_dx_taylor,
@@ -789,7 +797,7 @@ class MovingTrack:
     Wrapper to generate and fit tracks of moving objects
     """
 
-    def __init__(self, readtimes, resultants, epsf, oversample, shape):
+    def __init__(self, resultants, epsf, oversample, shape, frametime=1):
         """
         Initialize the MovingTrack object
 
@@ -808,6 +816,9 @@ class MovingTrack:
             Factor by which epsf oversamples the output image
         shape : tuple
             Shape of the output array in which to draw/fit the moving source
+        frametimes : float
+            Detector readout time, i.e., spacing between reads.  Used to
+            scale output fluxes and uncertainties.
 
         Returns
         -------
@@ -816,8 +827,11 @@ class MovingTrack:
         Initializes internal attributes to the arguments above.
         """
         self.params = None
-        self.readtimes = readtimes
         self.resultants = resultants
+        # All relevant read numbers.  Assumes reads to be evenly spaced
+        # in time.
+        self.readtimes = np.arange(1, np.amax(resultants[-1]) + 2)
+        self.frametime = frametime
         self.epsf = epsf
         self.oversample = oversample
         self.shape = shape
@@ -843,7 +857,7 @@ class MovingTrack:
         self.read_values = None
         self.resultant_values = None
 
-    def gen_track(self, params, flux=None, addnoise=False):
+    def gen_track(self, params, flux=None, addnoise=False, flat=1):
         """
         Generate a track of a moving object, both in reads and resultants
 
@@ -858,6 +872,8 @@ class MovingTrack:
             self.flux if that is not None.  If both are None, use 1.
         addnoise : bool, optional
             Add photon noise to the moving object's track?  Default False.
+        flat : float or ndarray, optional
+            Flatfield.  Should be broadcastable to self.shape.  Default 1.
 
         Returns:
         --------
@@ -886,6 +902,7 @@ class MovingTrack:
                              self.resultants,
                              self.oversample,
                              self.shape,
+                             flat=flat,
                              bigpix=False,
                              ipix=None
                              )
@@ -907,9 +924,10 @@ class MovingTrack:
 
     def fit_track(self,
                   params_guess,
-                  scaled_diffs,
+                  observed_ramp,
                   diffs2use,
                   sig_readnoise,
+                  flat=1,
                   method='Nelder-Mead',
                   threshold=1e-4,
                   max_dx_taylor=5e-2
@@ -923,16 +941,17 @@ class MovingTrack:
             Starting guess for the nonlinear parameters of the moving object:
             phi [angle], dist [distance moved, pix/read],
             x0 [pixel position at t=0], y0 [pixel position at t=0]
-        scaled_diffs : ndarray
-            Scaled differences between consecutive resultants; the scaling is
-            the inverse of the difference in mean read time.  Can be either
-            2D or 3D; the first dimension is the number of resultants minus 1.
+        observed_ramp : ndarray
+            Values of the resultants.  Can be either 2D or 3D; the first
+            dimension is the number of resultants.
         diffs2use : ndarray
-            Boolean array of the same shape as scaled_diffs indicating which
-            resultant differences should be used in the fit
+            Boolean array of the same shape as observed_ramp[1:] indicating
+            which resultant differences should be used in the fit
         sig_readnoise : ndarray
             ndarray of read noise.  Should be of total size matching
             scaled_diffs[0].
+        flat : float or ndarray, optional
+            Flatfield.  Should be broadcastable to observed_ramp.  Default 1.
         method : str, optional
             method to be passed to scipy.optimize.minimize.  Default
             'Nelder-Mead'.
@@ -980,11 +999,13 @@ class MovingTrack:
 
         """
 
+        savedstate = Chisq_SavedState()
+        Cov = Covar(self.resultants)
+        scaled_diffs = np.diff(observed_ramp, axis=0)/Cov.delta_t[:, None, None]
+
         if not np.prod(self.flatdiffshape) == np.prod(scaled_diffs.shape):
             raise ValueError("Shape of resultant differences incompatible"
                              " with setup of MovingTrack")
-
-        savedstate = Chisq_SavedState()
 
         res = optimize.minimize(full_chisq,
                                 params_guess, 
@@ -996,6 +1017,7 @@ class MovingTrack:
                                       self.resultants,
                                       self.oversample,
                                       self.shape,
+                                      flat,
                                       savedstate,
                                       threshold,
                                       max_dx_taylor),
@@ -1012,12 +1034,19 @@ class MovingTrack:
                                   self.resultants, 
                                   self.oversample,
                                   self.shape,
+                                  flat,
                                   return_ancillary=True
                                   )
+
         self.flux = ancillary["best_flux"]
         self.flux_err = ancillary["best_flux_err"]
         self.static_countrate = ancillary["best_static_countrate"]
         self.chisq_static = savedstate.chisq_matrix.reshape(self.shape)
         self.chisq_best = ancillary["chisq_best"]
 
-        self.gen_track(self.params)
+        self.gen_track(self.params, flat=flat)
+
+        self.flux /= self.frametime
+        self.flux_err /= self.frametime
+        self.static_countrate /= self.frametime
+        self.countrate_nomovingsource /= self.frametime
