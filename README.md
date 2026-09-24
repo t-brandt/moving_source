@@ -9,4 +9,4 @@ Requirements: `astropy`, `Cython`, `numpy`, `scipy`, `matplotlib`
 
 In the future this software may be incorporated into other packages for modeling and fitting the tracks of moving objects.
 
-If you make use of this software in your research, please cite https://arxiv.org/abs/placeholder.
+If you make use of this software in your research, please cite https://arxiv.org/abs/2609.25632 .
