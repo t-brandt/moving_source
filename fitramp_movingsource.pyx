@@ -216,8 +216,16 @@ def fit_ramps(double [:, :] diffs,
         # Square of the condition number
         #cond_sq = (a + c + q)/(a + c - q)
         
-        # If the condition number is >1e6
-        if a + c - q < 1e-12*(a + c + q):
+        # No usable differences: nothing constrains either rate
+        if A_aa == 0:
+            countrate[j] = np.nan
+            uncert[j] = np.nan
+            countrate_sec[j] = np.nan
+            uncert_sec[j] = np.nan
+            chisq[j] = np.nan
+            
+        # If the condition number is >1e6     
+        elif a + c - q < 1e-12*(a + c + q):
             countrate[j] = A_a/A_aa
             # minus 1 on chi squared to avoid bias from a pixel near the
             # boundary of this test falling in or out

@@ -718,9 +718,13 @@ def full_chisq(p,
         # at each pixel's best-fit static count rate.  Note that A_a and
         # A_b have opposite signs from the writeup (arxiv:xxxx)
 
-        A_arr = result["A_0"] - result["A_a"]**2/result["A_aa"]
-        B_arr = result["A_a"]*result["A_ab"]/result["A_aa"] - result["A_b"]
-        C_arr = result["A_bb"] - result["A_ab"]**2/result["A_aa"]
+        # Pixels with at least one usable difference.
+        good = result["A_aa"] > 0
+
+        # Empty pixels contribute nothing to the sums
+        A_arr = np.where(good, result["A_0"] - result["A_a"]**2/result["A_aa"], 0)
+        B_arr = np.where(good, result["A_a"]*result["A_ab"]/result["A_aa"] - result["A_b"], 0)
+        C_arr = np.where(good, result["A_bb"] - result["A_ab"]**2/result["A_aa"], 0)
 
         A = np.sum(A_arr)
         B = np.sum(B_arr)
@@ -738,8 +742,8 @@ def full_chisq(p,
 
         # Update the guesses for the static count rate, moving object flux
 
-        cguess = (result["A_a"] - best_flux*result["A_ab"])/result["A_aa"]
-        countrate_static = cguess.copy()
+        countrate_static = np.where(good, (result["A_a"] - best_flux*result["A_ab"])/result["A_aa"], np.nan)
+        cguess = countrate_static.copy()
         cguess[~(cguess > 0)] = 0
         fluxguess = np.ones(res_diffs[0].shape)*best_flux
 
@@ -748,7 +752,7 @@ def full_chisq(p,
 
         chisq_tot = best_flux**2*C + 2*best_flux*B + A
         if ipix is not None:
-            chisq_tot += np.sum(ref_chisq[~ipix])
+            chisq_tot += np.nansum(ref_chisq[~ipix])
 
     if return_ancillary:
 
@@ -761,7 +765,7 @@ def full_chisq(p,
         else:
             chisq_return = result["chisq"].copy()
 
-        chisq_return[ipix] = best_flux**2*C_arr + 2*best_flux*B_arr + A_arr
+        chisq_return[ipix] = np.where(good, best_flux**2*C_arr + 2*best_flux*B_arr + A_arr, np.nan)
 
         results = {"best_flux" : best_flux,
                    "best_flux_err" : best_flux_err,
