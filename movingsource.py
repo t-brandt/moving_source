@@ -741,7 +741,7 @@ def full_chisq(p,
         with np.errstate(divide="ignore", invalid="ignore"):
             cguess = (result["A_a"] - best_flux*result["A_ab"])/result["A_aa"]
         countrate_static = cguess.copy()
-        cguess[~(cguess > 0)] = 0
+        cguess[~(cguess > 0) | ~np.isfinite(cguess)] = 0
         fluxguess = np.ones(res_diffs[0].shape)*best_flux
 
         # The chi squared is the quadratic above with the best-fit moving
@@ -749,7 +749,7 @@ def full_chisq(p,
 
         chisq_tot = best_flux**2*C + 2*best_flux*B + A
         if ipix is not None:
-            chisq_tot += np.nansum(ref_chisq[~ipix])
+            chisq_tot += np.sum(ref_chisq[~ipix], where=np.isfinite(ref_chisq[~ipix]))
 
     if return_ancillary:
 
