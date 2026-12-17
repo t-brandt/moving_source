@@ -718,13 +718,14 @@ def full_chisq(p,
         # at each pixel's best-fit static count rate.  Note that A_a and
         # A_b have opposite signs from the writeup (arxiv:xxxx)
 
-        A_arr = result["A_0"] - result["A_a"]**2/result["A_aa"]
-        B_arr = result["A_a"]*result["A_ab"]/result["A_aa"] - result["A_b"]
-        C_arr = result["A_bb"] - result["A_ab"]**2/result["A_aa"]
-
-        A = np.sum(A_arr)
-        B = np.sum(B_arr)
-        C = np.sum(C_arr)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            A_arr = result["A_0"] - result["A_a"]**2/result["A_aa"]
+            B_arr = result["A_a"]*result["A_ab"]/result["A_aa"] - result["A_b"]
+            C_arr = result["A_bb"] - result["A_ab"]**2/result["A_aa"]
+        
+        A = np.sum(A_arr, where=np.isfinite(A_arr))
+        B = np.sum(B_arr, where=np.isfinite(B_arr))
+        C = np.sum(C_arr, where=np.isfinite(C_arr))
 
         # Ensure that we meant to fit a moving source and that we have
         # a nonzero value to divide by
@@ -737,10 +738,10 @@ def full_chisq(p,
             best_flux_err = np.sqrt(1/C)
 
         # Update the guesses for the static count rate, moving object flux
-
-        cguess = (result["A_a"] - best_flux*result["A_ab"])/result["A_aa"]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            cguess = (result["A_a"] - best_flux*result["A_ab"])/result["A_aa"]
         countrate_static = cguess.copy()
-        cguess[~(cguess > 0)] = 0
+        cguess[~(cguess > 0) | ~np.isfinite(cguess)] = 0
         fluxguess = np.ones(res_diffs[0].shape)*best_flux
 
         # The chi squared is the quadratic above with the best-fit moving
@@ -748,7 +749,7 @@ def full_chisq(p,
 
         chisq_tot = best_flux**2*C + 2*best_flux*B + A
         if ipix is not None:
-            chisq_tot += np.sum(ref_chisq[~ipix])
+            chisq_tot += np.sum(ref_chisq[~ipix], where=np.isfinite(ref_chisq[~ipix]))
 
     if return_ancillary:
 
